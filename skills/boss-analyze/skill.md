@@ -1,11 +1,11 @@
 ---
 name: boss-analyze
-description: 分析BOSS直聘抓取的职位数据，生成薪资分布、技能需求、经验学历等维度的分析报告。触发词：分析岗位、岗位分析、boss数据分析、职位分析。
+description: 分析BOSS直聘抓取的职位数据，生成带可视化图表的HTML分析报告。触发词：分析岗位、岗位分析、boss数据分析、职位分析。
 ---
 
 # BOSS直聘岗位数据分析
 
-读取 `boss-scrape` 抓取的数据，进行多维度分析并生成 Markdown 报告。
+读取 `boss-scrape` 抓取的数据，进行多维度分析并生成带图表的 HTML 报告。
 
 ## 前置条件
 
@@ -32,16 +32,17 @@ ls -lt output/*_jobs.json 2>/dev/null | head -5
 
 ### Step 2: 生成分析脚本
 
-根据数据文件路径生成 `analyzer.py`。脚本模板：
+根据数据文件路径生成 `analyzer.py`，输出为 HTML 报告。脚本模板：
 
 ```python
-"""BOSS直聘岗位数据分析"""
+"""BOSS直聘岗位数据分析 — 生成HTML可视化报告"""
 
-import json, re
+import json, re, html as html_mod
 from collections import Counter
 from pathlib import Path
+from datetime import datetime
 
-DATA_FILE = "{{DATA_FILE}}"  # 如 "output/ai_agent_jobs.json"
+DATA_FILE = "{{DATA_FILE}}"
 
 SKILL_PATTERNS = {
     "Python": r"[Pp]ython",
@@ -79,126 +80,263 @@ def load():
         return json.load(f)
 
 def parse_salary(s):
-    m = re.match(r"(\d+)-(\d+)K", s)
+    m = re.match(r"(\d+)-(\d+)K", s or "")
     if m: return int(m.group(1)), int(m.group(2)), "monthly"
-    m = re.match(r"(\d+)-(\d+)元/天", s)
+    m = re.match(r"(\d+)-(\d+)元/天", s or "")
     if m: return int(m.group(1)), int(m.group(2)), "daily"
     return None, None, None
 
+def esc(s):
+    return html_mod.escape(str(s))
+
 def analyze(jobs):
-    report = []
     total = len(jobs)
-    report.append(f"# 岗位数据分析报告\n")
-    report.append(f"> 数据量: {total} 个岗位 | 来源: BOSS直聘\n")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-    # === 城市分布 ===
-    report.append("## 一、城市分布\n")
     city_counter = Counter(j["city"] for j in jobs)
-    report.append("| 城市 | 数量 | 占比 |")
-    report.append("|------|------|------|")
-    for city, cnt in city_counter.most_common():
-        report.append(f"| {city} | {cnt} | {cnt*100//total}% |")
+    exp_counter = Counter(j.get("experience","").strip() or "未标注" for j in jobs)
+    edu_counter = Counter(j.get("education","").strip() or "未标注" for j in jobs)
 
-    # === 薪资分析 ===
-    report.append("\n## 二、薪资分析\n")
     monthly = [(lo, hi, j["city"]) for j in jobs for lo, hi, t in [parse_salary(j.get("salary",""))] if t == "monthly"]
     daily = [(lo, hi, j["city"]) for j in jobs for lo, hi, t in [parse_salary(j.get("salary",""))] if t == "daily"]
 
-    if monthly:
-        report.append(f"### 月薪岗位（{len(monthly)}个）\n")
-        ranges = {"10K以下":0,"10-15K":0,"15-20K":0,"20-30K":0,"30-50K":0,"50K以上":0}
-        for lo, hi, _ in monthly:
-            avg = (lo+hi)/2
-            if avg < 10: ranges["10K以下"] += 1
-            elif avg < 15: ranges["10-15K"] += 1
-            elif avg < 20: ranges["15-20K"] += 1
-            elif avg < 30: ranges["20-30K"] += 1
-            elif avg < 50: ranges["30-50K"] += 1
-            else: ranges["50K以上"] += 1
-        report.append("| 薪资区间 | 数量 | 占比 |")
-        report.append("|---------|------|------|")
-        for r, c in ranges.items():
-            report.append(f"| {r} | {c} | {c*100//len(monthly)}% |")
+    salary_ranges = {"10K以下":0,"10-15K":0,"15-20K":0,"20-30K":0,"30-50K":0,"50K以上":0}
+    for lo, hi, _ in monthly:
+        avg = (lo+hi)/2
+        if avg < 10: salary_ranges["10K以下"] += 1
+        elif avg < 15: salary_ranges["10-15K"] += 1
+        elif avg < 20: salary_ranges["15-20K"] += 1
+        elif avg < 30: salary_ranges["20-30K"] += 1
+        elif avg < 50: salary_ranges["30-50K"] += 1
+        else: salary_ranges["50K以上"] += 1
 
-        report.append("\n### 各城市月薪对比\n")
-        report.append("| 城市 | 中位数 | 平均值 | 范围 | 样本 |")
-        report.append("|------|--------|--------|------|------|")
-        for city in city_counter:
-            cs = sorted([(lo+hi)/2 for lo, hi, c in monthly if c == city])
-            if cs:
-                mid = cs[len(cs)//2]
-                avg = sum(cs)/len(cs)
-                report.append(f"| {city} | {mid:.0f}K | {avg:.1f}K | {min(cs):.0f}-{max(cs):.0f}K | {len(cs)} |")
+    city_salary = {}
+    for city in city_counter:
+        cs = sorted([(lo+hi)/2 for lo, hi, c in monthly if c == city])
+        if cs:
+            city_salary[city] = {"median": cs[len(cs)//2], "avg": sum(cs)/len(cs), "min": min(cs), "max": max(cs), "n": len(cs)}
 
-    if daily:
-        report.append(f"\n### 日薪/实习岗（{len(daily)}个）\n")
-        avgs = [(lo+hi)/2 for lo,hi,_ in daily]
-        report.append(f"日薪范围: {min(avgs):.0f}-{max(avgs):.0f}元/天，中位数 {sorted(avgs)[len(avgs)//2]:.0f}元/天\n")
-
-    # === 经验要求 ===
-    report.append("\n## 三、经验要求\n")
-    exp_counter = Counter(j.get("experience","").strip() or "未标注" for j in jobs)
-    report.append("| 经验 | 数量 | 占比 |")
-    report.append("|------|------|------|")
-    for exp, cnt in exp_counter.most_common():
-        report.append(f"| {exp} | {cnt} | {cnt*100//total}% |")
-
-    # === 学历要求 ===
-    report.append("\n## 四、学历要求\n")
-    edu_counter = Counter(j.get("education","").strip() or "未标注" for j in jobs)
-    report.append("| 学历 | 数量 | 占比 |")
-    report.append("|------|------|------|")
-    for edu, cnt in edu_counter.most_common():
-        report.append(f"| {edu} | {cnt} | {cnt*100//total}% |")
-
-    # === 技能图谱 ===
-    report.append("\n## 五、技能需求图谱\n")
     skill_counts = {}
     for name, pattern in SKILL_PATTERNS.items():
         cnt = sum(1 for j in jobs if re.search(pattern, j.get("description","") + " " + j.get("name","")))
         if cnt > 0:
             skill_counts[name] = cnt
-    report.append("| 技能 | 出现次数 | 占比 |")
-    report.append("|------|---------|------|")
-    for name, cnt in sorted(skill_counts.items(), key=lambda x: -x[1]):
-        report.append(f"| {name} | {cnt} | {cnt*100//total}% |")
+    sorted_skills = sorted(skill_counts.items(), key=lambda x: -x[1])
 
-    # === 高薪vs入门 技能差异 ===
-    report.append("\n## 六、高薪(30K+) vs 入门(<15K) 技能差异\n")
     high_jobs = [j for j in jobs for lo,hi,t in [parse_salary(j.get("salary",""))] if t=="monthly" and (lo+hi)/2>=30]
     low_jobs = [j for j in jobs for lo,hi,t in [parse_salary(j.get("salary",""))] if t=="monthly" and (lo+hi)/2<15]
-    if high_jobs and low_jobs:
-        report.append(f"高薪样本: {len(high_jobs)} | 入门样本: {len(low_jobs)}\n")
-        report.append("| 技能 | 高薪(30K+) | 入门(<15K) | 差异 |")
-        report.append("|------|-----------|-----------|------|")
-        for name, pattern in SKILL_PATTERNS.items():
-            h = sum(1 for j in high_jobs if re.search(pattern, j.get("description","")+" "+j.get("name","")))
-            l = sum(1 for j in low_jobs if re.search(pattern, j.get("description","")+" "+j.get("name","")))
-            hp = h*100//len(high_jobs) if high_jobs else 0
-            lp = l*100//len(low_jobs) if low_jobs else 0
-            diff = hp - lp
-            if abs(diff) >= 5:
-                arrow = "↑" if diff > 0 else "↓"
-                report.append(f"| {name} | {hp}% | {lp}% | {arrow}{abs(diff)}% |")
+    skill_diff = []
+    for name, pattern in SKILL_PATTERNS.items():
+        hp = (sum(1 for j in high_jobs if re.search(pattern, j.get("description","")+" "+j.get("name","")))*100//len(high_jobs)) if high_jobs else 0
+        lp = (sum(1 for j in low_jobs if re.search(pattern, j.get("description","")+" "+j.get("name","")))*100//len(low_jobs)) if low_jobs else 0
+        if abs(hp - lp) >= 5:
+            skill_diff.append((name, hp, lp, hp - lp))
+    skill_diff.sort(key=lambda x: -x[3])
 
-    # === 热门公司 ===
-    report.append("\n## 七、招聘公司 TOP10\n")
     company_counter = Counter(j.get("company","") for j in jobs if j.get("company"))
-    report.append("| 公司 | 岗位数 |")
-    report.append("|------|--------|")
-    for comp, cnt in company_counter.most_common(10):
-        report.append(f"| {comp} | {cnt} |")
 
-    return "\n".join(report)
+    # ===== 构建 HTML =====
+    city_labels = json.dumps(list(city_counter.keys()), ensure_ascii=False)
+    city_values = json.dumps(list(city_counter.values()))
+
+    salary_labels = json.dumps(list(salary_ranges.keys()), ensure_ascii=False)
+    salary_values = json.dumps(list(salary_ranges.values()))
+
+    exp_labels = json.dumps([k for k,_ in exp_counter.most_common()], ensure_ascii=False)
+    exp_values = json.dumps([v for _,v in exp_counter.most_common()])
+
+    edu_labels = json.dumps([k for k,_ in edu_counter.most_common()], ensure_ascii=False)
+    edu_values = json.dumps([v for _,v in edu_counter.most_common()])
+
+    skill_top15 = sorted_skills[:15]
+    skill_labels_js = json.dumps([s[0] for s in skill_top15], ensure_ascii=False)
+    skill_values_js = json.dumps([s[1] for s in skill_top15])
+
+    city_salary_rows = ""
+    for city, d in city_salary.items():
+        city_salary_rows += f'<tr><td>{esc(city)}</td><td><strong>{d["median"]:.0f}K</strong></td><td>{d["avg"]:.1f}K</td><td>{d["min"]:.0f}-{d["max"]:.0f}K</td><td>{d["n"]}</td></tr>\n'
+
+    diff_rows = ""
+    for name, hp, lp, diff in skill_diff:
+        arrow = "↑" if diff > 0 else "↓"
+        color = "#10b981" if diff > 0 else "#ef4444"
+        diff_rows += f'<tr><td>{esc(name)}</td><td>{hp}%</td><td>{lp}%</td><td style="color:{color};font-weight:700">{arrow}{abs(diff)}%</td></tr>\n'
+
+    company_rows = ""
+    for comp, cnt in company_counter.most_common(15):
+        pct = cnt * 100 / total
+        company_rows += f'<tr><td>{esc(comp)}</td><td>{cnt}</td><td><div class="bar" style="width:{pct*10:.0f}%"></div></td></tr>\n'
+
+    job_rows = ""
+    for j in sorted(jobs, key=lambda x: x.get("salary",""), reverse=True)[:50]:
+        job_rows += f'''<tr>
+            <td>{esc(j.get("name",""))}</td>
+            <td><strong>{esc(j.get("salary",""))}</strong></td>
+            <td>{esc(j.get("city",""))}</td>
+            <td>{esc(j.get("experience",""))}</td>
+            <td>{esc(j.get("education",""))}</td>
+            <td>{esc(j.get("company",""))}</td>
+        </tr>\n'''
+
+    daily_summary = ""
+    if daily:
+        avgs = [(lo+hi)/2 for lo,hi,_ in daily]
+        daily_summary = f'<p class="stat-note">实习/日薪岗 {len(daily)} 个，日薪 {min(avgs):.0f}-{max(avgs):.0f} 元/天，中位数 {sorted(avgs)[len(avgs)//2]:.0f} 元/天</p>'
+
+    return f'''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>岗位数据分析报告</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root {{ --bg: #0f172a; --card: #1e293b; --border: #334155; --text: #e2e8f0; --text2: #94a3b8; --accent: #38bdf8; --green: #10b981; --red: #ef4444; --orange: #f59e0b; }}
+  * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+  body {{ font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }}
+  .container {{ max-width: 1200px; margin: 0 auto; padding: 2rem; }}
+  header {{ text-align: center; padding: 3rem 0 2rem; }}
+  header h1 {{ font-size: 2.2rem; font-weight: 700; background: linear-gradient(135deg, var(--accent), var(--green)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }}
+  header p {{ color: var(--text2); margin-top: .5rem; font-size: .95rem; }}
+  .stats {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin: 2rem 0; }}
+  .stat-card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; text-align: center; }}
+  .stat-card .num {{ font-size: 2rem; font-weight: 700; color: var(--accent); }}
+  .stat-card .label {{ font-size: .85rem; color: var(--text2); margin-top: .3rem; }}
+  section {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 2rem; margin: 1.5rem 0; }}
+  section h2 {{ font-size: 1.3rem; margin-bottom: 1.2rem; display: flex; align-items: center; gap: .5rem; }}
+  section h2 .icon {{ font-size: 1.1rem; }}
+  .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; }}
+  @media (max-width: 768px) {{ .grid-2 {{ grid-template-columns: 1fr; }} }}
+  .chart-box {{ position: relative; height: 300px; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: .9rem; }}
+  th, td {{ padding: .6rem .8rem; text-align: left; border-bottom: 1px solid var(--border); }}
+  th {{ color: var(--text2); font-weight: 600; font-size: .8rem; text-transform: uppercase; letter-spacing: .05em; }}
+  tr:hover {{ background: rgba(56,189,248,.05); }}
+  .bar {{ height: 8px; background: linear-gradient(90deg, var(--accent), var(--green)); border-radius: 4px; min-width: 4px; }}
+  .stat-note {{ color: var(--text2); font-size: .9rem; margin-top: 1rem; padding: .8rem; background: rgba(56,189,248,.08); border-radius: 8px; }}
+  .badge {{ display: inline-block; padding: .15rem .6rem; border-radius: 20px; font-size: .75rem; font-weight: 600; }}
+  .badge-high {{ background: rgba(16,185,129,.15); color: var(--green); }}
+  .badge-low {{ background: rgba(239,68,68,.15); color: var(--red); }}
+  footer {{ text-align: center; color: var(--text2); font-size: .8rem; padding: 2rem 0; }}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>岗位数据分析报告</h1>
+    <p>数据来源: BOSS直聘 | 生成时间: {now} | 共 {total} 个岗位</p>
+  </header>
+
+  <div class="stats">
+    <div class="stat-card"><div class="num">{total}</div><div class="label">总岗位数</div></div>
+    <div class="stat-card"><div class="num">{len(monthly)}</div><div class="label">月薪岗位</div></div>
+    <div class="stat-card"><div class="num">{len(daily)}</div><div class="label">实习/日薪岗</div></div>
+    <div class="stat-card"><div class="num">{len(city_counter)}</div><div class="label">覆盖城市</div></div>
+  </div>
+
+  <section>
+    <h2><span class="icon">💰</span> 薪资分析</h2>
+    <div class="grid-2">
+      <div><div class="chart-box"><canvas id="salaryChart"></canvas></div></div>
+      <div>
+        <h3 style="font-size:1rem;margin-bottom:.8rem;color:var(--text2)">各城市月薪对比</h3>
+        <table>
+          <tr><th>城市</th><th>中位数</th><th>平均</th><th>范围</th><th>样本</th></tr>
+          {city_salary_rows}
+        </table>
+        {daily_summary}
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="icon">📊</span> 城市 & 经验 & 学历</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:1.5rem">
+      <div><div class="chart-box"><canvas id="cityChart"></canvas></div></div>
+      <div><div class="chart-box"><canvas id="expChart"></canvas></div></div>
+      <div><div class="chart-box"><canvas id="eduChart"></canvas></div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2><span class="icon">🛠</span> 技能需求 TOP15</h2>
+    <div class="chart-box" style="height:400px"><canvas id="skillChart"></canvas></div>
+  </section>
+
+  <section>
+    <h2><span class="icon">⚡</span> 高薪(30K+) vs 入门(&lt;15K) 技能差异</h2>
+    <p style="color:var(--text2);margin-bottom:1rem;font-size:.9rem">高薪样本 {len(high_jobs)} 个 | 入门样本 {len(low_jobs)} 个 — 差异 ≥5% 的技能</p>
+    <table>
+      <tr><th>技能</th><th>高薪(30K+)</th><th>入门(&lt;15K)</th><th>差异</th></tr>
+      {diff_rows}
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="icon">🏢</span> 招聘公司 TOP15</h2>
+    <table>
+      <tr><th>公司</th><th>岗位数</th><th></th></tr>
+      {company_rows}
+    </table>
+  </section>
+
+  <section>
+    <h2><span class="icon">📋</span> 岗位明细 (薪资排序 TOP50)</h2>
+    <div style="overflow-x:auto">
+    <table>
+      <tr><th>职位</th><th>薪资</th><th>城市</th><th>经验</th><th>学历</th><th>公司</th></tr>
+      {job_rows}
+    </table>
+    </div>
+  </section>
+
+  <footer>boss-zhipin plugin | 数据仅供个人求职研究参考</footer>
+</div>
+
+<script>
+const dft = {{ responsive: true, maintainAspectRatio: false, plugins: {{ legend: {{ labels: {{ color: '#94a3b8' }} }} }} }};
+const colors = ['#38bdf8','#10b981','#f59e0b','#ef4444','#8b5cf6','#ec4899','#06b6d4','#84cc16'];
+
+new Chart(document.getElementById('salaryChart'), {{
+  type: 'bar',
+  data: {{ labels: {salary_labels}, datasets: [{{ label: '岗位数', data: {salary_values}, backgroundColor: colors.slice(0,6), borderRadius: 6 }}] }},
+  options: {{ ...dft, plugins: {{ ...dft.plugins, title: {{ display: true, text: '月薪分布', color: '#e2e8f0' }} }}, scales: {{ x: {{ ticks: {{ color: '#94a3b8' }} }}, y: {{ ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }} }} }}
+}});
+
+new Chart(document.getElementById('cityChart'), {{
+  type: 'doughnut',
+  data: {{ labels: {city_labels}, datasets: [{{ data: {city_values}, backgroundColor: colors }}] }},
+  options: {{ ...dft, plugins: {{ ...dft.plugins, title: {{ display: true, text: '城市分布', color: '#e2e8f0' }} }} }}
+}});
+
+new Chart(document.getElementById('expChart'), {{
+  type: 'doughnut',
+  data: {{ labels: {exp_labels}, datasets: [{{ data: {exp_values}, backgroundColor: colors }}] }},
+  options: {{ ...dft, plugins: {{ ...dft.plugins, title: {{ display: true, text: '经验要求', color: '#e2e8f0' }} }} }}
+}});
+
+new Chart(document.getElementById('eduChart'), {{
+  type: 'doughnut',
+  data: {{ labels: {edu_labels}, datasets: [{{ data: {edu_values}, backgroundColor: colors }}] }},
+  options: {{ ...dft, plugins: {{ ...dft.plugins, title: {{ display: true, text: '学历要求', color: '#e2e8f0' }} }} }}
+}});
+
+new Chart(document.getElementById('skillChart'), {{
+  type: 'bar',
+  data: {{ labels: {skill_labels_js}, datasets: [{{ label: '出现次数', data: {skill_values_js}, backgroundColor: '#38bdf8', borderRadius: 4 }}] }},
+  options: {{ ...dft, indexAxis: 'y', plugins: {{ ...dft.plugins, title: {{ display: true, text: '技能需求频率 (从职位描述提取)', color: '#e2e8f0' }} }}, scales: {{ x: {{ ticks: {{ color: '#94a3b8' }}, grid: {{ color: '#334155' }} }}, y: {{ ticks: {{ color: '#94a3b8' }} }} }} }}
+}});
+</script>
+</body>
+</html>'''
 
 if __name__ == "__main__":
     jobs = load()
-    report = analyze(jobs)
-    output_path = Path(DATA_FILE).stem + "_分析报告.md"
+    report_html = analyze(jobs)
+    output_path = Path(DATA_FILE).stem + "_分析报告.html"
     with open(output_path, "w", encoding="utf-8") as f:
-        f.write(report)
+        f.write(report_html)
     print(f"报告已生成: {output_path}")
-    print(report)
 ```
 
 **生成脚本时**，将 `{{DATA_FILE}}` 替换为实际的数据文件路径。
@@ -209,21 +347,30 @@ if __name__ == "__main__":
 source .venv/bin/activate && python analyzer.py
 ```
 
-### Step 4: 呈现结果
+### Step 4: 打开报告
+
+```bash
+open *_分析报告.html   # macOS
+# 或
+xdg-open *_分析报告.html  # Linux
+```
+
+### Step 5: 呈现结果
 
 分析完成后：
-1. 读取生成的 Markdown 报告文件
+1. 自动用浏览器打开 HTML 报告
 2. 向用户展示关键发现的摘要（3-5条）
 3. 告知报告文件路径
 
-## 分析维度说明
+## 报告包含的可视化
 
-| 维度 | 内容 |
-|------|------|
-| 城市分布 | 各城市岗位数量和占比 |
-| 薪资分析 | 月薪分布、城市薪资对比、实习日薪 |
-| 经验要求 | 各经验区间分布 |
-| 学历要求 | 各学历层次分布 |
-| 技能图谱 | 从职位描述中提取30+技能关键词的出现频率 |
-| 薪资技能差异 | 高薪岗 vs 入门岗的技能要求对比，识别薪资溢价技能 |
-| 热门公司 | 招聘岗位最多的企业排名 |
+| 图表 | 类型 | 内容 |
+|------|------|------|
+| 月薪分布 | 柱状图 | 6个薪资区间的岗位数量 |
+| 城市分布 | 环形图 | 各城市岗位占比 |
+| 经验要求 | 环形图 | 各经验区间分布 |
+| 学历要求 | 环形图 | 各学历层次分布 |
+| 技能需求TOP15 | 横向柱状图 | 从职位描述中提取的热门技能 |
+| 高薪vs入门 | 表格 | 技能出现率差异对比 |
+| 招聘公司TOP15 | 表格+进度条 | 招聘量最大的企业 |
+| 岗位明细TOP50 | 表格 | 按薪资排序的具体职位列表 |
