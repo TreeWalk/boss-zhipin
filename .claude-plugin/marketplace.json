@@ -1,0 +1,21 @@
+{
+  "name": "boss-zhipin",
+  "owner": {
+    "name": "TreeWalk"
+  },
+  "metadata": {
+    "description": "BOSS直聘职位抓取与分析插件 — CloakBrowser反检测 + 可视化HTML报告",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "boss-zhipin",
+      "description": "BOSS直聘职位抓取与分析工具 — CloakBrowser反检测 + 可视化HTML报告",
+      "version": "1.0.0",
+      "author": {
+        "name": "TreeWalk"
+      },
+      "source": "./plugins/boss-zhipin"
+    }
+  ]
+}
