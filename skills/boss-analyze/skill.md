@@ -7,9 +7,24 @@ description: 分析BOSS直聘抓取的职位数据，生成带可视化图表的
 
 读取 `boss-scrape` 抓取的数据，进行多维度分析并生成带图表的 HTML 报告。
 
-## 前置条件
+## 前置条件检测（每次必先执行）
 
-当前目录的 `output/` 下需要有抓取数据文件（`*_jobs.json`）。如果没有，提示用户先执行 `boss-scrape`。
+检查是否有可分析的数据：
+
+```bash
+ls -lt output/*_jobs.json 2>/dev/null | head -5
+```
+
+- 找到 JSON 文件 → 继续，默认使用最新的那个
+- 无文件或 output 目录不存在 → 告诉用户：「没有找到抓取数据，请先说"抓取boss岗位"来采集数据。」**不要继续执行**
+
+同时检查 Python 环境（分析脚本需要 Python）：
+
+```bash
+source .venv/bin/activate 2>/dev/null && python -c "print('ENV:OK')" 2>&1
+```
+
+- 报错 → 告诉用户先说"配置boss抓取"初始化环境
 
 ## 参数获取
 

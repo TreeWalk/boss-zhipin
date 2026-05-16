@@ -7,9 +7,16 @@ description: 使用CloakBrowser抓取BOSS直聘职位数据。支持自定义关
 
 使用 CloakBrowser 反检测浏览器抓取 BOSS直聘的职位数据，包括薪资、经验要求、学历、公司信息和职位描述。
 
-## 前置条件
+## 前置条件检测（每次必先执行）
 
-需要先运行 `boss-setup` skill 配置环境。如果当前目录没有 `.venv` 或 `cloakbrowser` 未安装，提示用户先执行配置。
+在做任何事之前，运行以下命令检查环境：
+
+```bash
+source .venv/bin/activate 2>/dev/null && python -c "from cloakbrowser import launch; print('ENV:OK')" 2>&1
+```
+
+- 输出包含 `ENV:OK` → 环境就绪，继续后续步骤
+- 任何报错 → 告诉用户：「抓取环境未配置，请先说"配置boss抓取"来初始化环境。」**不要继续执行**
 
 ## 参数获取
 
